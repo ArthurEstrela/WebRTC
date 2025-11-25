@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html>
+<head><title>AVA Inclusivo - WebRTC</title></head>
+<body>
+    <h2>Sala de Tutoria (LIBRAS)</h2>
+    <video id="localVideo" autoplay muted style="width:40%; border: 1px solid black;"></video>
+    <video id="remoteVideo" autoplay style="width:40%; border: 1px solid red;"></video>
+    <br>
+    <button onclick="startCall()">Iniciar Aula (Conectar)</button>
+
+    <script>
+        // Conecta ao servidor Java
+        const socket = new WebSocket("ws://localhost:8080/sinalizacao");
+        const localVideo = document.getElementById("localVideo");
+        const remoteVideo = document.getElementById("remoteVideo");
+        let peerConnection;
+        
+        // Configuração simples de servidor STUN (gratuito do Google)
+        const rtcConfig = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
+
+        // 1. Pega a câmera do usuário
+        navigator.mediaDevices.getUserMedia({ video: true, audio: true })
+            .then(stream => {
+                localVideo.srcObject = stream;
+                setupPeerConnection(stream);
+            });
+
+        function setupPeerConnection(stream) {
+            peerConnection = new RTCPeerConnection(rtcConfig);
+            stream.getTracks().forEach(track => peerConnection.addTrack(track, stream));
+
+            peerConnection.ontrack = event => {
+                remoteVideo.srcObject = event.streams[0];
+            };
+
+            peerConnection.onicecandidate = event => {
+                if (event.candidate) {
+                    socket.send(JSON.stringify({ type: "candidate", candidate: event.candidate }));
+                }
+            };
+        }
+
+        // 2. Lógica de Sinalização (Receber mensagens do Java)
+        socket.onmessage = async (event) => {
+            const data = JSON.parse(event.data);
+            if (data.type === "offer") {
+                await peerConnection.setRemoteDescription(new RTCSessionDescription(data.offer));
+                const answer = await peerConnection.createAnswer();
+                await peerConnection.setLocalDescription(answer);
+                socket.send(JSON.stringify({ type: "answer", answer: answer }));
+            } else if (data.type === "answer") {
+                await peerConnection.setRemoteDescription(new RTCSessionDescription(data.answer));
+            } else if (data.type === "candidate") {
+                await peerConnection.addIceCandidate(new RTCIceCandidate(data.candidate));
+            }
+        };
+
+        // 3. Iniciar chamada (Enviar Offer)
+        async function startCall() {
+            const offer = await peerConnection.createOffer();
+            await peerConnection.setLocalDescription(offer);
+            socket.send(JSON.stringify({ type: "offer", offer: offer }));
+        }
+    </script>
+</body>
+</html>
